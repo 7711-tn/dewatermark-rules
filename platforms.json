@@ -1,0 +1,217 @@
+{
+  "version": 4,
+  "updatedAt": "2026-12-15",
+  "note": "平台解析规则。改这里不用重新发版：把新版本 JSON 放到云端，App 会拉取覆盖 cacheDir/rules/platforms.json。思路参考开源实现 wujunwei928/parse-video：各平台优先走「分享页 HTML 里的 SSR 状态」，只有全部失败才用 webview 兜底。",
+  "platforms": [
+    {
+      "id": "douyin",
+      "name": "抖音",
+      "hosts": ["douyin.com", "iesdouyin.com"],
+      "handler": "douyin"
+    },
+    {
+      "id": "bilibili",
+      "name": "B站",
+      "hosts": ["bilibili.com", "b23.tv", "bili2233.cn", "acg.tv", "bili2233.com"],
+      "steps": [
+        { "op": "resolve", "save": "finalUrl" },
+        { "op": "regex", "input": "finalUrl", "pattern": "(BV[0-9A-Za-z]{10})", "group": 1, "save": "bvid" },
+        { "op": "regex", "input": "finalUrl", "pattern": "/av(\\d+)", "group": 1, "save": "aid" },
+        {
+          "op": "http",
+          "url": [
+            "https://api.bilibili.com/x/web-interface/view?bvid={bvid}",
+            "https://api.bilibili.com/x/web-interface/view?aid={aid}"
+          ],
+          "headers": { "Referer": "https://www.bilibili.com/" },
+          "save": "view"
+        },
+        { "op": "json", "input": "view", "path": "data.cid", "save": "cid" },
+        { "op": "json", "input": "view", "path": "data.title", "save": "title" },
+        { "op": "json", "input": "view", "path": "data.owner.name", "save": "author" },
+        { "op": "json", "input": "view", "path": "data.pic", "save": "coverUrl" },
+        {
+          "op": "http",
+          "url": ["https://api.bilibili.com/x/web-interface/nav"],
+          "headers": { "Referer": "https://www.bilibili.com/" },
+          "save": "nav"
+        },
+        { "op": "signer", "name": "bili_wbi", "save": "playUrl", "ctx": ["nav", "bvid", "cid"] },
+        {
+          "op": "http",
+          "url": ["{playUrl}"],
+          "headers": { "Referer": "https://www.bilibili.com/" },
+          "save": "play"
+        },
+        { "op": "json", "input": "play", "path": "data.durl[0].url", "save": "mediaUrl" }
+      ],
+      "output": {
+        "type": "video",
+        "title": "{title}",
+        "author": "{author}",
+        "coverUrl": "{coverUrl}",
+        "mediaUrl": "{mediaUrl}",
+        "hint": "B站返回的是投稿原片：平台水印没有，但 UP 主自己压在画面上的昵称/logo 属于画面内容，需要框选后走本地 AI 修复"
+      }
+    },
+    {
+      "id": "weibo",
+      "name": "微博",
+      "hosts": ["weibo.com", "weibo.cn", "t.cn"],
+      "ua": "mobile",
+      "failHint": "微博视频要 video.weibo.com/show?fid=… 或 weibo.com/tv/show/… 这种链接；图文微博取的是原图。",
+      "steps": [
+        { "op": "resolve", "save": "finalUrl", "ua": "mobile" },
+        { "op": "regex", "input": "finalUrl", "pattern": "[?&]fid=([A-Za-z0-9:_-]+)", "group": 1, "save": "fid" },
+        { "op": "regex", "input": "finalUrl", "pattern": "/(?:tv/)?show/([A-Za-z0-9:_-]{5,})", "group": 1, "save": "fid", "ifEmpty": "fid" },
+        { "op": "regex", "input": "url", "pattern": "(?:[?&]fid=|/(?:tv/)?show/)([A-Za-z0-9:_-]{5,})", "group": 1, "save": "fid", "ifEmpty": "fid" },
+        {
+          "op": "http",
+          "method": "POST",
+          "ua": "mobile",
+          "url": ["https://h5.video.weibo.com/api/component?page=/show/{fid}"],
+          "bodyField": "data",
+          "body": "{\"Component_Play_Playinfo\":{\"oid\":\"{fid}\"}}",
+          "headers": {
+            "Referer": "https://h5.video.weibo.com/show/{fid}",
+            "Origin": "https://h5.video.weibo.com"
+          },
+          "save": "api",
+          "ifEmpty": "mediaUrl"
+        },
+        { "op": "regex", "input": "api", "pattern": "\"urls\"\\s*:\\s*\\{.{0,400}?\"[^\"]*\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "prefix": "https:", "unescape": true },
+        { "op": "json", "input": "api", "path": "data.Component_Play_Playinfo.title", "save": "title", "ifEmpty": "title" },
+        { "op": "json", "input": "api", "path": "data.Component_Play_Playinfo.author", "save": "author", "ifEmpty": "author" },
+        { "op": "json", "input": "api", "path": "data.Component_Play_Playinfo.cover_image", "save": "coverUrl", "prefix": "https:" },
+
+        { "op": "regex", "input": "finalUrl", "pattern": "weibo\\.(?:com|cn)/\\d+/([A-Za-z0-9]{6,20})", "group": 1, "save": "mid" },
+        { "op": "regex", "input": "finalUrl", "pattern": "/detail/(\\d{6,20})", "group": 1, "save": "mid", "ifEmpty": "mid" },
+        { "op": "regex", "input": "finalUrl", "pattern": "/(\\d{15,20})(?:[/?#]|$)", "group": 1, "save": "mid", "ifEmpty": "mid" },
+        {
+          "op": "http",
+          "ua": "mobile",
+          "url": ["https://m.weibo.cn/statuses/show?id={mid}"],
+          "headers": { "Referer": "https://m.weibo.cn/", "X-Requested-With": "XMLHttpRequest" },
+          "save": "post",
+          "ifEmpty": "mediaUrl"
+        },
+        { "op": "regex", "input": "post", "pattern": "\"object_id\"\\s*:\\s*\"([A-Za-z0-9:_-]+)\"", "group": 1, "save": "fid", "ifEmpty": "fid" },
+        {
+          "op": "http",
+          "method": "POST",
+          "ua": "mobile",
+          "url": ["https://h5.video.weibo.com/api/component?page=/show/{fid}"],
+          "bodyField": "data",
+          "body": "{\"Component_Play_Playinfo\":{\"oid\":\"{fid}\"}}",
+          "headers": {
+            "Referer": "https://h5.video.weibo.com/show/{fid}",
+            "Origin": "https://h5.video.weibo.com"
+          },
+          "save": "api2",
+          "ifEmpty": "mediaUrl"
+        },
+        { "op": "regex", "input": "api2", "pattern": "\"urls\"\\s*:\\s*\\{.{0,400}?\"[^\"]*\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "prefix": "https:", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "post", "pattern": "\"stream_url_hd\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "post", "pattern": "\"stream_url\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "post", "pattern": "\"text\"\\s*:\\s*\"([^\"]{1,120})\"", "group": 1, "save": "title", "unescape": true, "ifEmpty": "title" },
+        { "op": "regex", "input": "post", "pattern": "\"screen_name\"\\s*:\\s*\"([^\"]{1,40})\"", "group": 1, "save": "author", "unescape": true, "ifEmpty": "author" },
+        { "op": "regex", "input": "post", "pattern": "\"large\"\\s*:\\s*\\{\\s*\"url\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "image0", "unescape": true },
+
+        { "op": "webview", "url": "{finalUrl}", "waitMs": 800, "script": "page_extract", "ua": "mobile", "save": "mediaUrl", "ifEmpty": "mediaUrl" }
+      ],
+      "output": {
+        "type": "auto",
+        "title": "{title}",
+        "author": "{author}",
+        "coverUrl": "{coverUrl}",
+        "mediaUrl": "{mediaUrl}",
+        "imageUrls": ["{image0}"]
+      }
+    },
+    {
+      "id": "xiaohongshu",
+      "name": "小红书",
+      "hosts": ["xiaohongshu.com", "xhslink.com", "xhslink.cn"],
+      "ua": "mobile",
+      "failHint": "小红书只认带 xsec_token 的分享链接（App 里点『分享→复制链接』得到的 xhslink 短链），手打或裁剪过的裸链接会被拦；部分笔记还需要登录才能看。",
+      "steps": [
+        { "op": "resolve", "save": "finalUrl", "ua": "mobile" },
+        { "op": "regex", "input": "finalUrl", "pattern": "(?:explore|discovery/item|note|item)/([0-9a-zA-Z]{16,32})", "group": 1, "save": "noteId" },
+        {
+          "op": "http",
+          "ua": "mobile",
+          "url": ["{finalUrl}"],
+          "headers": { "Referer": "https://www.xiaohongshu.com/" },
+          "save": "page"
+        },
+        { "op": "regex", "input": "page", "pattern": "\"noteId\"\\s*:\\s*\"([0-9a-f]{16,32})\"", "group": 1, "save": "noteId", "ifEmpty": "noteId" },
+        { "op": "regex", "input": "page", "pattern": "\"h265\"\\s*:\\s*\\[.{0,600}?\"masterUrl\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "unescape": true },
+        { "op": "regex", "input": "page", "pattern": "\"h264\"\\s*:\\s*\\[.{0,600}?\"masterUrl\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "page", "pattern": "\"masterUrl\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "page", "pattern": "\"title\"\\s*:\\s*\"([^\"]{1,120})\"", "group": 1, "save": "title", "unescape": true, "ifEmpty": "title" },
+        { "op": "regex", "input": "page", "pattern": "\"nick[Nn]ame\"\\s*:\\s*\"([^\"]{1,40})\"", "group": 1, "save": "author", "unescape": true, "ifEmpty": "author" },
+        { "op": "regex", "input": "page", "pattern": "\"imageList\"\\s*:\\s*\\[\\s*\\{.{0,300}?\"url(?:Default)?\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "image0", "unescape": true },
+        { "op": "webview", "url": "{finalUrl}", "waitMs": 1200, "script": "page_extract", "ua": "desktop", "save": "mediaUrl", "ifEmpty": "mediaUrl" }
+      ],
+      "output": {
+        "type": "auto",
+        "title": "{title}",
+        "author": "{author}",
+        "coverUrl": "{image0}",
+        "mediaUrl": "{mediaUrl}",
+        "imageUrls": ["{image0}"]
+      }
+    },
+    {
+      "id": "kuaishou",
+      "name": "快手",
+      "hosts": ["kuaishou.com", "chenzhongtech.com", "gifshow.com"],
+      "ua": "mobile",
+      "steps": [
+        { "op": "resolve", "save": "finalUrl", "ua": "mobile" },
+        { "op": "regex", "input": "finalUrl", "pattern": "(?:short-video|fw/photo|fw/long-video|photo)/([A-Za-z0-9_-]{6,40})", "group": 1, "save": "photoId" },
+        { "op": "regex", "input": "finalUrl", "pattern": "photoId=([A-Za-z0-9_-]{6,40})", "group": 1, "save": "photoId", "ifEmpty": "photoId" },
+
+        {
+          "op": "http",
+          "ua": "mobile",
+          "url": [
+            "https://www.kuaishou.com/short-video/{photoId}",
+            "https://www.kuaishou.com/fw/photo/{photoId}"
+          ],
+          "headers": { "Cookie": "did=web_did;", "Referer": "https://www.kuaishou.com/" },
+          "save": "page"
+        },
+        { "op": "regex", "input": "page", "pattern": "\"mainMvUrls\"\\s*:\\s*\\[\\s*\\{[^}]*?\"url\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "unescape": true },
+        { "op": "regex", "input": "page", "pattern": "\"photoUrl\"\\s*:\\s*\"([^\"]+\\.mp4[^\"]*)\"", "group": 1, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "page", "pattern": "https?:\\\\?/\\\\?/[^\"'\\s]+\\.mp4[^\"'\\s]*", "group": 0, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "page", "pattern": "\"caption\"\\s*:\\s*\"([^\"]{1,120})\"", "group": 1, "save": "title", "unescape": true, "ifEmpty": "title" },
+        { "op": "regex", "input": "page", "pattern": "\"userName\"\\s*:\\s*\"([^\"]{1,40})\"", "group": 1, "save": "author", "unescape": true, "ifEmpty": "author" },
+        { "op": "regex", "input": "page", "pattern": "\"coverUrls\"\\s*:\\s*\\[\\s*\\{[^}]*?\"url\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "coverUrl", "unescape": true },
+
+        {
+          "op": "http",
+          "ua": "desktop",
+          "url": ["{finalUrl}"],
+          "headers": { "Cookie": "did=web_did;" },
+          "save": "page2",
+          "ifEmpty": "mediaUrl"
+        },
+        { "op": "regex", "input": "page2", "pattern": "\"mainMvUrls\"\\s*:\\s*\\[\\s*\\{[^}]*?\"url\"\\s*:\\s*\"([^\"]+)\"", "group": 1, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "page2", "pattern": "https?:\\\\?/\\\\?/[^\"'\\s]+\\.mp4[^\"'\\s]*", "group": 0, "save": "mediaUrl", "unescape": true, "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "page2", "pattern": "\"caption\"\\s*:\\s*\"([^\"]{1,120})\"", "group": 1, "save": "title", "unescape": true, "ifEmpty": "title" },
+
+        { "op": "webview", "url": "{finalUrl}", "waitMs": 1500, "script": "page_extract", "save": "mediaUrl", "ifEmpty": "mediaUrl" },
+        { "op": "regex", "input": "page", "pattern": "<title>([^<]{1,120})</title>", "group": 1, "save": "pageTitle", "unescape": true }
+      ],
+      "output": {
+        "type": "video",
+        "title": "{title}",
+        "fallbackTitle": "{pageTitle}",
+        "author": "{author}",
+        "coverUrl": "{coverUrl}",
+        "mediaUrl": "{mediaUrl}"
+      }
+    }
+  ]
+}

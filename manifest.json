@@ -1,0 +1,32 @@
+{
+  "version": 4,
+  "rulesUrl": "https://ghproxy.net/https://raw.githubusercontent.com/7711-tn/dewatermark-rules/main/platforms.json",
+  "rulesUrls": [
+    "https://cdn.jsdelivr.net/gh/7711-tn/dewatermark-rules@main/platforms.json",
+    "https://raw.githubusercontent.com/7711-tn/dewatermark-rules/main/platforms.json"
+  ],
+  "sha256": "8312522e84ef146fae1abdbe50cc9c6016339d00b80efe7e55a9de04cda6c1b8",
+  "signers": {
+    "bili_wbi": {
+      "url": "https://ghproxy.net/https://raw.githubusercontent.com/7711-tn/dewatermark-rules/main/signers/bili_wbi.js",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/7711-tn/dewatermark-rules@main/signers/bili_wbi.js"
+      ],
+      "sha256": "490dd3a4e36a8a4df25d3f0c9fe1b3779f38a070eb64cc8eaba9dc7ce973c5e6"
+    },
+    "md5": {
+      "url": "https://ghproxy.net/https://raw.githubusercontent.com/7711-tn/dewatermark-rules/main/signers/md5.js",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/7711-tn/dewatermark-rules@main/signers/md5.js"
+      ],
+      "sha256": "bbff565adf980db2a94801a40274edbe057f40eb414a76b18b2d77b0d7e1eba8"
+    },
+    "page_extract": {
+      "url": "https://ghproxy.net/https://raw.githubusercontent.com/7711-tn/dewatermark-rules/main/signers/page_extract.js",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/7711-tn/dewatermark-rules@main/signers/page_extract.js"
+      ],
+      "sha256": "7b5ec4d569957821b771a73a52d7e2e75eda65134469ec920988c40b6adf96e2"
+    }
+  }
+}
